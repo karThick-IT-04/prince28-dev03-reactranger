@@ -383,3 +383,77 @@ During metadata extraction, a DNS resolution error interrupted the database conn
 ### One thing that went wrong today, and how I fixed it
 
 During the kill test, one document failed after three attempts because of LLM rate limits. I inspected the dead-letter list, waited for the rate limit to reset, and retried the failed document using uv run python scripts/ingest.py --retry-failed. It completed successfully in 10 seconds. The database contained 192 documents with 192 distinct external IDs, confirming that no duplicate documents were created.
+
+## D11 · Chunking: two strategies
+
+<!-- chunks:start -->
+| | fixed | structure |
+|---|---|---|
+| Documents | 193 | 193 |
+| Chunks | 2,421 | 3,399 |
+| Parents (bigger context) | 0 | 691 |
+| Tokens in all chunks | 927,893 | 794,975 |
+| Smallest | 56 | 7 |
+| 10% are below | 384 | 63 |
+| Median | 398 | 240 |
+| 90% are below | 399 | 389 |
+| Largest | 399 | 741 |
+| Tiny (under 20 tokens) | 0 | 47 |
+| Over the limit | 0 | 154 |
+| Exact duplicates | 23 | 89 |
+| Document with most chunks | What are you building? {/*what-are-you-b (2%) | Reference {/*reference*/} (2%) |
+| of kind `code` | 0 | 213 |
+| of kind `list` | 0 | 237 |
+| of kind `text` | 2,421 | 2,949 |
+
+Chunk limit: 400 tokens. Histogram (tokens: chunks):
+
+```
+fixed
+       0-49                                0
+      50-99                                23
+    100-199 #                              57
+    200-299 #                              56
+    300-399 ############################## 2285
+    400-599                                0
+    600-999                                0
+      1000+                                0
+structure
+       0-49 ######                         217
+      50-99 ############                   489
+    100-199 ###################            736
+    200-299 ################               610
+    300-399 ############################## 1176
+    400-599 ####                           164
+    600-999                                7
+      1000+                                0
+```
+<!-- chunks:end -->
+
+
+### D11 · My decision
+
+Spot checks (5 per strategy, seed 11). For each: could it answer a question on its own?
+
+| # | Strategy | Document, page | Tokens | Makes sense alone? | Problem (cut table, mid-sentence, no section…) |
+|---|---|---|---|---|---|
+| 1 | structure | Fragment returns, page 2 | 27 | Yes | Very short |
+| 2 | structure | Fragment parameters, page 2 | 80 | Yes | None |
+| 3 | structure | React features, page 1 | 108 | Yes | None |
+| 4 | structure | Effect troubleshooting, page 22 | 165 | Partial | Requires earlier context |
+| 5 | structure | Meta component, page 1 | 110 | Yes | None |
+| 6 | fixed | Select props, page 2 | 397 | Partial | Mid-sentence and broken link |
+| 7 | fixed | Select usage, page 3 | 399 | Partial | Incomplete boundaries |
+| 8 | fixed | prefetchDNS, page 1 | 368 | Partial | Cut-off sentences |
+| 9 | fixed | Rules of Hooks, page 1 | 394 | Partial | Incomplete code example |
+| 10 | fixed | Immer and state, page 9 | 399 | Partial | Starts inside code |
+
+- The chunk that holds the answer to my question 1 ("When should I use useMemo?"): structure chunk 13 (page 3), fixed chunk 4094(starting page 2) . Which one would I rather show the model?I would rather show the model the structure chunk because it focuses more directly on expensive calculations and when memoization is useful.
+- I chose the structure strategy because  it identified 213 dedicated code chunks, and four out of five sampled structure chunks made sense independently. Fixed chunks frequently started or ended mid-sentence or inside code examples.
+- Chunk size: 400 tokens, because it provides a reasonable balance between sufficient context and retrieval precision.
+
+### One thing that went wrong today, and how I fixed it
+
+While searching sampled chunks using PowerShell's Select-String, I encountered a UnicodeEncodeError because Windows cp1252 encoding could not handle special Unicode characters in the React documentation.
+
+I fixed it by setting PYTHONIOENCODING to UTF-8 and changing the console output encoding to UTF-8. After rerunning both commands, they completed successfully without encoding errors.
